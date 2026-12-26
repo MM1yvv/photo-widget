@@ -27,7 +27,7 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <application android:label="ودجت الصور" android:theme="@android:style/Theme.DeviceDefault.DayNight">
+            <application android:label="Photo Widget" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
@@ -64,8 +64,8 @@ jobs:
             done
           done
 
-          o() { echo "<objectAnimator android:propertyName=\"$1\" android:valueFrom=\"$2\" android:valueTo=\"$3\" android:duration=\"600\"/>"; }
-          anim() { f=$1; shift; echo "<set xmlns:android=\"http://schemas.android.com/apk/res/android\">$*</set>" > $R/animator/$f.xml; }
+          o() { echo "<propertyValuesHolder android:propertyName=\"$1\" android:valueFrom=\"$2\" android:valueTo=\"$3\"/>"; }
+          anim() { f=$1; shift; echo "<objectAnimator xmlns:android=\"http://schemas.android.com/apk/res/android\" android:duration=\"600\">$*</objectAnimator>" > $R/animator/$f.xml; }
           A=$(o alpha 0.0 1.0); B=$(o alpha 1.0 0.0)
           anim fade_in "$A"
           anim fade_out "$B"
@@ -75,6 +75,14 @@ jobs:
           anim zoom_out "$B"
           anim spin_in "$A" "$(o rotation -180.0 0.0)"
           anim spin_out "$B"
+
+          mkdir -p $R/drawable
+          cat > $R/drawable/icon.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+            <path android:fillColor="#8B7CFF" android:pathData="M12,2H36Q46,2 46,12V36Q46,46 36,46H12Q2,46 2,36V12Q2,2 12,2Z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M10,35L20,21L27,30L31,25L39,35ZM32,11a4,4 0,1 0,0.1 0Z"/>
+          </vector>
+          EOF
 
           cat > $J/PhotoWidget.java <<'EOF'
           package com.me.photowidget;
@@ -135,60 +143,137 @@ jobs:
           import android.appwidget.AppWidgetManager;
           import android.content.*;
           import android.graphics.*;
+          import android.graphics.drawable.GradientDrawable;
           import android.net.Uri;
           import android.os.Bundle;
-          import android.text.InputType;
+          import android.view.*;
           import android.widget.*;
           import java.io.*;
 
           public class MainActivity extends Activity {
+              static final int ACCENT = 0xFF8B7CFF, CARD = 0xFF1E2140, SOFT = 0xFFB4B7D6;
               SharedPreferences p;
-              EditText sec;
-              Spinner anim;
+              TextView count;
+              int sec, anim;
+
+              int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+              GradientDrawable round(int color) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(color);
+                  g.setCornerRadius(dp(18));
+                  return g;
+              }
+
+              TextView text(String t, int size, int color) {
+                  TextView v = new TextView(this);
+                  v.setText(t);
+                  v.setTextSize(size);
+                  v.setTextColor(color);
+                  v.setGravity(Gravity.CENTER);
+                  return v;
+              }
+
+              TextView button(String t, int color, View.OnClickListener l) {
+                  TextView v = text(t, 17, Color.WHITE);
+                  v.setBackground(round(color));
+                  v.setPadding(dp(8), dp(15), dp(8), dp(15));
+                  v.setOnClickListener(l);
+                  return v;
+              }
+
+              void add(LinearLayout box, View v) {
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                  lp.topMargin = dp(14);
+                  box.addView(v, lp);
+              }
+
+              LinearLayout column() {
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  return l;
+              }
+
+              LinearLayout card() {
+                  LinearLayout l = column();
+                  l.setBackground(round(CARD));
+                  l.setPadding(dp(16), dp(6), dp(16), dp(18));
+                  return l;
+              }
 
               @Override public void onCreate(Bundle b) {
                   super.onCreate(b);
                   p = getSharedPreferences("s", 0);
-                  LinearLayout box = new LinearLayout(this);
-                  box.setOrientation(LinearLayout.VERTICAL);
-                  box.setPadding(48, 96, 48, 48);
-                  Button pick = new Button(this);
-                  pick.setText("إضافة صور");
-                  pick.setOnClickListener(x -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                  sec = p.getInt("sec", 3);
+                  anim = p.getInt("anim", 0);
+                  getWindow().setStatusBarColor(0xFF10122A);
+                  getWindow().setNavigationBarColor(0xFF10122A);
+
+                  LinearLayout box = column();
+                  box.setPadding(dp(20), dp(24), dp(20), dp(24));
+                  add(box, text("Photo Widget", 30, Color.WHITE));
+                  count = text("", 15, SOFT);
+                  add(box, count);
+                  showCount();
+                  add(box, button("＋  إضافة صور", ACCENT, x -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                           .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
-                          .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 1));
-                  TextView label = new TextView(this);
-                  label.setText("عدد الثواني (1 إلى 60)");
-                  sec = new EditText(this);
-                  sec.setInputType(InputType.TYPE_CLASS_NUMBER);
-                  sec.setText(String.valueOf(p.getInt("sec", 3)));
-                  anim = new Spinner(this);
-                  anim.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                          new String[]{"تلاشي", "انزلاق", "تكبير", "دوران"}));
-                  anim.setSelection(p.getInt("anim", 0));
-                  Button save = new Button(this);
-                  save.setText("حفظ وتحديث الودجت");
-                  save.setOnClickListener(x -> save());
-                  box.addView(pick);
-                  box.addView(label);
-                  box.addView(sec);
-                  box.addView(anim);
-                  box.addView(save);
-                  Button clear = new Button(this);
-                  clear.setText("حذف كل الصور");
-                  clear.setOnClickListener(x -> { p.edit().putInt("count", 0).apply(); save(); });
-                  box.addView(clear);
-                  setContentView(box);
+                          .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 1)));
+
+                  LinearLayout time = card();
+                  TextView label = text("كل صورة: " + sec + " ثانية", 17, Color.WHITE);
+                  add(time, label);
+                  SeekBar bar = new SeekBar(this);
+                  bar.setMax(59);
+                  bar.setProgress(sec - 1);
+                  bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      public void onProgressChanged(SeekBar s, int n, boolean user) {
+                          sec = n + 1;
+                          label.setText("كل صورة: " + sec + " ثانية");
+                      }
+                      public void onStartTrackingTouch(SeekBar s) {}
+                      public void onStopTrackingTouch(SeekBar s) {}
+                  });
+                  add(time, bar);
+                  add(box, time);
+
+                  LinearLayout moves = card();
+                  add(moves, text("حركة التبديل", 17, Color.WHITE));
+                  String[] names = {"تلاشي", "انزلاق", "تكبير", "دوران"};
+                  TextView[] chips = new TextView[4];
+                  LinearLayout row = null;
+                  for (int i = 0; i < 4; i++) {
+                      if (i % 2 == 0) { row = new LinearLayout(this); add(moves, row); }
+                      int n = i;
+                      chips[i] = button(names[i], i == anim ? ACCENT : 0xFF2E325C, x -> {
+                          anim = n;
+                          for (int k = 0; k < 4; k++) chips[k].setBackground(round(k == n ? ACCENT : 0xFF2E325C));
+                      });
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+                      lp.setMargins(dp(5), 0, dp(5), 0);
+                      row.addView(chips[i], lp);
+                  }
+                  add(box, moves);
+
+                  add(box, button("حفظ وتحديث الودجت", 0xFF1FA97A, x -> save()));
+                  add(box, button("حذف كل الصور", 0x33FF5C7A, x -> {
+                      p.edit().putInt("count", 0).apply();
+                      showCount();
+                      save();
+                  }));
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.setBackgroundColor(0xFF10122A);
+                  scroll.addView(box);
+                  setContentView(scroll);
               }
 
+              void showCount() { count.setText("عدد الصور: " + p.getInt("count", 0)); }
+
               void save() {
-                  int s = 3;
-                  try { s = Integer.parseInt(sec.getText().toString()); } catch (NumberFormatException e) {}
-                  s = Math.max(1, Math.min(60, s));
-                  p.edit().putInt("sec", s).putInt("anim", anim.getSelectedItemPosition()).apply();
+                  p.edit().putInt("sec", sec).putInt("anim", anim).apply();
                   AppWidgetManager m = AppWidgetManager.getInstance(this);
                   new PhotoWidget().onUpdate(this, m, m.getAppWidgetIds(new ComponentName(this, PhotoWidget.class)));
-                  Toast.makeText(this, "تم الحفظ", Toast.LENGTH_SHORT).show();
+                  Toast.makeText(this, "تم الحفظ ✓", Toast.LENGTH_SHORT).show();
               }
 
               @Override protected void onActivityResult(int req, int res, Intent d) {
@@ -212,7 +297,7 @@ jobs:
                       } catch (IOException e) {}
                   }
                   int total = done;
-                  runOnUiThread(() -> { p.edit().putInt("count", total).apply(); save(); });
+                  runOnUiThread(() -> { p.edit().putInt("count", total).apply(); showCount(); save(); });
                   }).start();
               }
           }
@@ -225,6 +310,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.11.1
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
