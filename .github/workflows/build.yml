@@ -45,7 +45,8 @@ jobs:
 
           cat > $R/xml/widget_info.xml <<'EOF'
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-              android:minWidth="180dp" android:minHeight="180dp"
+              android:minWidth="40dp" android:minHeight="40dp"
+              android:minResizeWidth="40dp" android:minResizeHeight="40dp"
               android:targetCellWidth="3" android:targetCellHeight="3"
               android:resizeMode="horizontal|vertical"
               android:initialLayout="@layout/w_0_3"/>
@@ -54,7 +55,7 @@ jobs:
           cat > $R/layout/item.xml <<'EOF'
           <ImageView xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent" android:layout_height="match_parent"
-              android:scaleType="centerCrop"/>
+              android:scaleType="fitCenter"/>
           EOF
 
           for n in 0 1 2 3; do
@@ -288,7 +289,7 @@ jobs:
                       try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), done + ".jpg"))) {
                           Bitmap bm = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), u), (dec, info, src) -> {
                               int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                              float k = Math.min(1f, 500f / Math.max(w, h));
+                              float k = Math.min(1f, 800f / Math.max(w, h));
                               dec.setTargetSize(Math.max(1, (int) (w * k)), Math.max(1, (int) (h * k)));
                               dec.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
                           });
