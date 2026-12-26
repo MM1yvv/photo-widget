@@ -1,0 +1,232 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create project
+        run: |
+          J=app/src/main/java/com/me/photowidget
+          R=app/src/main/res
+          mkdir -p $J $R/layout $R/animator $R/xml
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.9.1' }
+          android {
+              namespace 'com.me.photowidget'
+              compileSdk 35
+              defaultConfig { applicationId 'com.me.photowidget'; minSdk 29; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="ودجت الصور" android:theme="@android:style/Theme.DeviceDefault.DayNight">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <receiver android:name=".PhotoWidget" android:exported="true">
+                <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+                <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info"/>
+              </receiver>
+              <service android:name=".Photos" android:permission="android.permission.BIND_REMOTEVIEWS"/>
+            </application>
+          </manifest>
+          EOF
+
+          cat > $R/xml/widget_info.xml <<'EOF'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="180dp" android:minHeight="180dp"
+              android:targetCellWidth="3" android:targetCellHeight="3"
+              android:resizeMode="horizontal|vertical"
+              android:initialLayout="@layout/w_0_3"/>
+          EOF
+
+          cat > $R/layout/item.xml <<'EOF'
+          <ImageView xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent" android:layout_height="match_parent"
+              android:scaleType="centerCrop"/>
+          EOF
+
+          for n in 0 1 2 3; do
+            names=(fade slide zoom spin); a=${names[$n]}
+            for s in $(seq 1 60); do
+              echo "<AdapterViewFlipper xmlns:android=\"http://schemas.android.com/apk/res/android\" android:id=\"@+id/flipper\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\" android:autoStart=\"true\" android:flipInterval=\"${s}000\" android:loopViews=\"true\" android:inAnimation=\"@animator/${a}_in\" android:outAnimation=\"@animator/${a}_out\"/>" > $R/layout/w_${n}_$s.xml
+            done
+          done
+
+          o() { echo "<objectAnimator android:propertyName=\"$1\" android:valueFrom=\"$2\" android:valueTo=\"$3\" android:duration=\"600\"/>"; }
+          anim() { f=$1; shift; echo "<set xmlns:android=\"http://schemas.android.com/apk/res/android\">$*</set>" > $R/animator/$f.xml; }
+          A=$(o alpha 0.0 1.0); B=$(o alpha 1.0 0.0)
+          anim fade_in "$A"
+          anim fade_out "$B"
+          anim slide_in "$(o translationX 400dp 0dp)" "$(o alpha 1.0 1.0)"
+          anim slide_out "$(o translationX 0dp -400dp)"
+          anim zoom_in "$A" "$(o scaleX 0.3 1.0)" "$(o scaleY 0.3 1.0)"
+          anim zoom_out "$B"
+          anim spin_in "$A" "$(o rotation -180.0 0.0)"
+          anim spin_out "$B"
+
+          cat > $J/PhotoWidget.java <<'EOF'
+          package com.me.photowidget;
+          import android.appwidget.*;
+          import android.content.*;
+          import android.net.Uri;
+          import android.widget.RemoteViews;
+
+          public class PhotoWidget extends AppWidgetProvider {
+              @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+                  SharedPreferences p = c.getSharedPreferences("s", 0);
+                  String name = "w_" + p.getInt("anim", 0) + "_" + p.getInt("sec", 3);
+                  int layout = c.getResources().getIdentifier(name, "layout", c.getPackageName());
+                  for (int id : ids) {
+                      RemoteViews v = new RemoteViews(c.getPackageName(), layout);
+                      Intent i = new Intent(c, Photos.class);
+                      i.setData(Uri.parse("photos://" + id + "/" + name));
+                      v.setRemoteAdapter(R.id.flipper, i);
+                      m.updateAppWidget(id, v);
+                  }
+                  m.notifyAppWidgetViewDataChanged(ids, R.id.flipper);
+              }
+          }
+          EOF
+          cat > $J/Photos.java <<'EOF'
+          package com.me.photowidget;
+          import android.content.Intent;
+          import android.graphics.BitmapFactory;
+          import android.widget.*;
+          import java.io.File;
+
+          public class Photos extends RemoteViewsService {
+              @Override public RemoteViewsFactory onGetViewFactory(Intent i) {
+                  return new RemoteViewsFactory() {
+                      File file(int n) { return new File(getFilesDir(), n + ".jpg"); }
+                      public int getCount() { return getSharedPreferences("s", 0).getInt("count", 0); }
+                      public RemoteViews getViewAt(int n) {
+                          RemoteViews v = new RemoteViews(getPackageName(), R.layout.item);
+                          v.setImageViewBitmap(R.id.photo, BitmapFactory.decodeFile(file(n).getPath()));
+                          return v;
+                      }
+                      public void onCreate() {}
+                      public void onDataSetChanged() {}
+                      public void onDestroy() {}
+                      public RemoteViews getLoadingView() { return null; }
+                      public int getViewTypeCount() { return 1; }
+                      public long getItemId(int n) { return n; }
+                      public boolean hasStableIds() { return false; }
+                  };
+              }
+          }
+          EOF
+          sed -i 's|<ImageView |<ImageView android:id="@+id/photo" |' $R/layout/item.xml
+
+          cat > $J/MainActivity.java <<'EOF'
+          package com.me.photowidget;
+          import android.app.Activity;
+          import android.appwidget.AppWidgetManager;
+          import android.content.*;
+          import android.graphics.*;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.text.InputType;
+          import android.widget.*;
+          import java.io.*;
+
+          public class MainActivity extends Activity {
+              SharedPreferences p;
+              EditText sec;
+              Spinner anim;
+
+              @Override public void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  p = getSharedPreferences("s", 0);
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(48, 96, 48, 48);
+                  Button pick = new Button(this);
+                  pick.setText("إضافة صور");
+                  pick.setOnClickListener(x -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                          .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                          .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 1));
+                  TextView label = new TextView(this);
+                  label.setText("عدد الثواني (1 إلى 60)");
+                  sec = new EditText(this);
+                  sec.setInputType(InputType.TYPE_CLASS_NUMBER);
+                  sec.setText(String.valueOf(p.getInt("sec", 3)));
+                  anim = new Spinner(this);
+                  anim.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                          new String[]{"تلاشي", "انزلاق", "تكبير", "دوران"}));
+                  anim.setSelection(p.getInt("anim", 0));
+                  Button save = new Button(this);
+                  save.setText("حفظ وتحديث الودجت");
+                  save.setOnClickListener(x -> save());
+                  box.addView(pick);
+                  box.addView(label);
+                  box.addView(sec);
+                  box.addView(anim);
+                  box.addView(save);
+                  Button clear = new Button(this);
+                  clear.setText("حذف كل الصور");
+                  clear.setOnClickListener(x -> { p.edit().putInt("count", 0).apply(); save(); });
+                  box.addView(clear);
+                  setContentView(box);
+              }
+
+              void save() {
+                  int s = 3;
+                  try { s = Integer.parseInt(sec.getText().toString()); } catch (NumberFormatException e) {}
+                  s = Math.max(1, Math.min(60, s));
+                  p.edit().putInt("sec", s).putInt("anim", anim.getSelectedItemPosition()).apply();
+                  AppWidgetManager m = AppWidgetManager.getInstance(this);
+                  new PhotoWidget().onUpdate(this, m, m.getAppWidgetIds(new ComponentName(this, PhotoWidget.class)));
+                  Toast.makeText(this, "تم الحفظ", Toast.LENGTH_SHORT).show();
+              }
+
+              @Override protected void onActivityResult(int req, int res, Intent d) {
+                  if (res != RESULT_OK || d == null) return;
+                  ClipData clip = d.getClipData();
+                  int n = clip == null ? 1 : clip.getItemCount();
+                  Toast.makeText(this, "جارٍ إضافة الصور…", Toast.LENGTH_SHORT).show();
+                  new Thread(() -> {
+                  int done = p.getInt("count", 0);
+                  for (int i = 0; i < n; i++) {
+                      Uri u = clip == null ? d.getData() : clip.getItemAt(i).getUri();
+                      try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), done + ".jpg"))) {
+                          Bitmap bm = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), u), (dec, info, src) -> {
+                              int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                              float k = Math.min(1f, 500f / Math.max(w, h));
+                              dec.setTargetSize(Math.max(1, (int) (w * k)), Math.max(1, (int) (h * k)));
+                              dec.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                          });
+                          bm.compress(Bitmap.CompressFormat.JPEG, 85, out);
+                          done++;
+                      } catch (IOException e) {}
+                  }
+                  int total = done;
+                  runOnUiThread(() -> { p.edit().putInt("count", total).apply(); save(); });
+                  }).start();
+              }
+          }
+          EOF
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-widget
+          path: app/build/outputs/apk/debug/app-debug.apk
